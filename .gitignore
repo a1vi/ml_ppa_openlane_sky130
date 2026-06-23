@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.aux
+*.log
+*.out
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.blg
+*.bbl
+.DS_Store
+*.egg-info/
+dist/
+build/
+*.pkl
+*.joblib

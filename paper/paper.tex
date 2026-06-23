@@ -1,0 +1,717 @@
+\documentclass[journal]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{array}
+\usepackage{cite}
+
+\graphicspath{{./figures/}}
+
+\begin{document}
+
+\title{Limitations and Opportunities of ML-Based PPA Prediction\\
+in Open-Source RTL-to-GDSII Flows:\\
+A 1{,}161-Run OpenLane Study on SKY130A}
+
+\author{Md.~Atair~Rahman~Alvi\\
+Department of Electrical and Electronics Engineering,\\
+BRAC University, Dhaka, Bangladesh\\
+\texttt{atair.rahman@bracu.ac.bd}}
+
+\maketitle
+
+\begin{abstract}
+Machine learning (ML)-assisted design space exploration (DSE) has
+attracted growing interest in electronic design automation (EDA) as a
+means to predict power, performance, and area (PPA) outcomes without
+executing full RTL-to-GDSII flows.
+However, most published results rely on proprietary tools and closed
+process design kits, making independent validation difficult.
+This paper presents a large-scale, fully reproducible ML-based PPA
+prediction study conducted within the open-source OpenLane/OpenROAD
+flow targeting the SkyWater 130\,nm (SKY130A) PDK.
+We curate a dataset of 1{,}161 deduplicated runs across three
+designs---SPM, PicoRV32, and a custom CNN MAC accelerator
+(\texttt{ai\_accel})---spanning four key implementation parameters.
+Five ML model families are systematically evaluated:
+Random Forest (RF), XGBoost, LightGBM, CatBoost, and Multilayer
+Perceptron (MLP) neural networks.
+Within-design feasibility classification achieves 96.5--98.9\%
+accuracy across all models, and PPA regression achieves
+R$^{2} \geq 0.999$ for area and cell count.
+However, cross-design generalization reveals a model-agnostic
+structural failure: all five models degrade to 50--52\% accuracy
+for feasibility classification and R$^{2} < -65$ for area prediction
+when trained on one design and tested on another.
+This failure is not caused by model weakness---it is caused by
+\emph{feature weakness}: flow configuration parameters alone cannot
+encode the 30$\times$ physical scale difference and orthogonal failure
+mechanisms between designs.
+Additionally, the \texttt{ai\_accel} CNN MAC accelerator fails
+timing closure across all 201 tested configurations spanning
+4--20\,ns clock periods, precisely diagnosing a critical-path
+bottleneck exceeding 20\,ns in SKY130A.
+We quantify 50--70\% DSE runtime reduction via classifier-guided
+prioritization and provide concrete guidelines for future ML-EDA
+research: RTL-level structural features must supplement flow
+parameters for cross-design generalization.
+All scripts, datasets, and trained models are publicly released.
+\end{abstract}
+
+\begin{IEEEkeywords}
+VLSI physical design, machine learning, PPA prediction,
+design space exploration, OpenLane, OpenROAD, SKY130A,
+random forest, XGBoost, LightGBM, CatBoost, neural network,
+feasibility classification, open-source EDA.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:intro}
+
+The growing complexity of digital circuits has made full RTL-to-GDSII
+implementation increasingly expensive in engineering time and compute
+resources.
+A single OpenLane run on a moderately complex design such as PicoRV32
+requires 30--90 minutes; exploring a grid of 480 parameter
+combinations demands weeks of unattended computation.
+Design space exploration (DSE)---the identification of implementation
+parameters satisfying PPA targets---is therefore a critical bottleneck
+in early-stage digital design.
+
+ML-based surrogate models offer a compelling shortcut: train on a
+subset of completed runs, then predict outcomes for unexplored
+configurations without executing the flow.
+Prior work in commercial EDA~\cite{kahng2018,mirhoseini2021,cheng2022}
+has demonstrated that Random Forests, Gradient Boosted Trees, and
+Graph Neural Networks can predict post-route metrics with high
+within-design accuracy.
+However, two reproducibility gaps persist:
+(1) dependence on proprietary tools and closed PDKs, and
+(2) conflation of within-design and cross-design accuracy,
+where the latter is essential for practical deployment across
+diverse design portfolios.
+
+The open-source EDA ecosystem---anchored by
+OpenLane~\cite{shalan2020openlane},
+OpenROAD~\cite{ajayi2019openroad},
+and SKY130A~\cite{edwards2020sky130}---enables fully reproducible
+ML-EDA research.
+This paper makes four contributions:
+
+\begin{enumerate}
+  \item A publicly available 1{,}161-run ML-EDA dataset generated
+        entirely within OpenLane/SKY130A across three representative
+        design types spanning contrasting complexity and failure
+        behavior.
+  \item The first systematic five-model comparison (RF, XGBoost,
+        LightGBM, CatBoost, MLP) for PPA prediction in an open-source
+        flow under both within-design and cross-design conditions.
+  \item Quantitative evidence that cross-design failure is
+        \emph{model-agnostic}: all five models collapse to
+        $\approx$51\% accuracy and R$^{2}<-65$ in cross-design
+        settings, isolating the root cause as feature representation
+        rather than model capacity.
+  \item A 50--70\% DSE runtime reduction via classifier-guided
+        config prioritization, and concrete RTL-level feature
+        recommendations for future work.
+\end{enumerate}
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{ML for PPA Prediction}
+Prior ML-EDA work spans three methodological families.
+\emph{Regression models} (linear regression, random forests, gradient
+boosting) directly map design features or flow parameters to post-route
+metrics~\cite{kahng2018,cheng2022}.
+\emph{Graph neural networks} encode netlist topology, capturing
+structural features unavailable in parameter-level
+representations~\cite{mirhoseini2021}.
+\emph{Bayesian optimization and active learning} methods minimize the
+number of experiments needed to identify optimal
+configurations~\cite{nardi2019,lu2021}.
+A consistent gap across these families is the absence of cross-design
+generalization evaluation and the reliance on proprietary toolchains
+that prevent independent validation.
+
+\subsection{Open-Source EDA}
+OpenLane~\cite{shalan2020openlane} provides a fully automated
+RTL-to-GDSII flow integrating Yosys~\cite{wolf2016yosys},
+OpenROAD~\cite{ajayi2019openroad}, Magic, KLayout, and Netgen on the
+SkyWater SKY130A 130\,nm PDK~\cite{edwards2020sky130}.
+Its open configuration interface, deterministic execution, and freely
+available PDK make it the ideal platform for reproducible ML-EDA
+benchmarking.
+
+\section{Dataset and Experimental Setup}
+\label{sec:dataset}
+
+\subsection{Parameter Sweep}
+We conducted a systematic sweep over four OpenLane implementation
+parameters critical to PPA outcomes:
+\begin{itemize}
+  \item \textbf{CLOCK\_PERIOD}: $\{4.0, 4.5, 5.0, 5.5, 6.0, 7.0,
+        8.0, 10.0, 12.0, 15.0, 20.0\}$\,ns
+  \item \textbf{FP\_CORE\_UTIL}: $\{35, 40, 45, 50, 55\}$\,\%
+  \item \textbf{PL\_TARGET\_DENSITY}: $\{0.4, 0.5, 0.6\}$
+  \item \textbf{SYNTH\_STRATEGY}: $\{0, 1, 2, 3\}$
+\end{itemize}
+
+Three benchmark designs represent contrasting complexity and
+failure behavior:
+
+\textbf{SPM} (Serial Prefix Multiplier): a small combinational
+arithmetic unit of 301--516 standard cells and
+$\approx$10{,}000\,\textmu m$^{2}$ core area.
+Timing closure is trivial at all tested frequencies;
+routing congestion governs feasibility.
+
+\textbf{PicoRV32}: a compact RISC-V RV32IMC soft processor with
+$\approx$10{,}000 cells and $\approx$250{,}000\,\textmu m$^{2}$
+core area.
+Timing closure is the dominant failure mode; pass rate increases
+monotonically from 0\% at 4\,ns to 46.7\% at 10\,ns.
+
+\textbf{ai\_accel}: a custom 4$\times$4 CNN MAC accelerator designed
+by the authors, comprising 11{,}000--18{,}000 cells across a
+$\approx$340{,}000\,\textmu m$^{2}$ floorplan.
+Zero pass rate across all 201 tested configurations spanning
+4--20\,ns, indicating the unregistered multiply-accumulate critical
+path exceeds 20\,ns under SKY130A standard cell libraries.
+
+\subsection{Data Cleaning}
+Raw CSV output from 1{,}233 runs was cleaned by converting sentinel
+values (\texttt{-1}, \texttt{N/A}) to \texttt{NaN} and deduplicating
+\texttt{(design, tag)} pairs by retaining the most complete row
+(most non-null numeric columns, PASS preferred over FAIL on ties).
+The resulting dataset contains 1{,}161 unique runs.
+Table~\ref{tab:dataset} summarizes the composition.
+Post-route metrics carry 43.5\% missingness (only generated when
+routing completes); primary targets \texttt{core\_area\_um2} and
+\texttt{cell\_count} carry only 7.3\% missingness.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Dataset Summary After Cleaning}
+\label{tab:dataset}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Design} & \textbf{Runs} & \textbf{PASS} & \textbf{FAIL}
+  & \textbf{Pass Rate}\\
+\midrule
+SPM        & 480 & 288 & 192 & 60.0\%\\
+PicoRV32   & 480 &  56 & 424 & 11.7\%\\
+ai\_accel  & 201 &   0 & 201 &  0.0\%\\
+\midrule
+\textbf{Total} & \textbf{1161} & \textbf{344} & \textbf{817}
+  & \textbf{29.6\%}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Feature Engineering}
+Base input features for all models:
+\texttt{clock\_period}, \texttt{freq\_mhz} (derived as
+$1000/\texttt{clock\_period}$), \texttt{core\_util},
+\texttt{density}, \texttt{synth\_strategy}.
+For multi-design models, one-hot design identity flags are appended.
+For cross-design experiments, design identity is excluded to test
+whether flow-parameter features alone support generalization.
+
+\subsection{ML Models and Hyperparameters}
+Five model families are evaluated under identical conditions:
+\begin{itemize}
+  \item \textbf{Random Forest (RF)}: 200 trees,
+        \texttt{min\_samples\_leaf=2}, scikit-learn default otherwise.
+  \item \textbf{XGBoost}: 200 estimators, \texttt{max\_depth=6},
+        \texttt{lr=0.1}, \texttt{subsample=0.8},
+        \texttt{colsample\_bytree=0.8}.
+  \item \textbf{LightGBM}: 200 estimators, \texttt{max\_depth=6},
+        \texttt{lr=0.1}, \texttt{subsample=0.8}.
+  \item \textbf{CatBoost}: 200 iterations, \texttt{depth=6},
+        \texttt{lr=0.1}.
+  \item \textbf{MLP}: 3-layer network (128-64-32, ReLU activation),
+        StandardScaler preprocessing, early stopping enabled.
+\end{itemize}
+No hyperparameter tuning was performed; common defaults are used
+throughout to ensure a fair, unbiased comparison across model families.
+
+\section{Pass Rate Analysis}
+\label{sec:passrate}
+
+Fig.~\ref{fig:heatmap} presents the pass rate across all
+design$\times$clock-period combinations, revealing three behavioral
+regimes.
+
+\textit{Routing-dominated (SPM):} Pass rate is flat at 60\% across all
+clock periods, confirming timing closure is trivial for SPM.
+Failures arise exclusively from high core utilization combined with
+low placement density, causing routing congestion violations.
+
+\textit{Timing-dominated (PicoRV32):} Pass rate increases monotonically
+from 0\% at 4.0\,ns to 46.7\% at 10.0\,ns.
+The PicoRV32 critical path ($\approx$9--10\,ns pre-layout) makes
+sub-8\,ns targets nearly unachievable under SKY130A cell libraries.
+
+\textit{Infeasible (ai\_accel):} 0\% pass rate across all 201 tested
+configurations, including clock periods up to 20\,ns.
+The unregistered 4$\times$4 MAC array's multiply-accumulate chain
+produces a critical path exceeding 20\,ns even at minimum placement
+density, requiring register pipelining or technology migration before
+any configuration can converge.
+
+The regime difference between SPM (routing) and PicoRV32 (timing) is
+the fundamental cause of cross-design classifier failure, as analyzed
+in Section~\ref{sec:stage1}.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig1_passrate_heatmap.pdf}
+\caption{Feasibility pass rate (\%) across designs and clock periods.
+Three distinct regimes: routing-dominated (SPM, flat 60\%),
+timing-dominated (PicoRV32, monotonically increasing with clock period),
+and fully infeasible (ai\_accel, 0\% across all tested 4--20\,ns range).}
+\label{fig:heatmap}
+\end{figure}
+
+\section{Stage 1: Feasibility Classification}
+\label{sec:stage1}
+
+\subsection{Within-Design Performance}
+Table~\ref{tab:clf_within} and Fig.~\ref{fig:clf_within} report
+5-fold stratified cross-validation results for all five models on the
+full 1{,}161-row dataset with design identity as a feature.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Feasibility Classifier --- Within-Design (5-fold Stratified CV)}
+\label{tab:clf_within}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{F1 Score}\\
+\midrule
+Random Forest & 97.67\% $\pm$ 0.75\% & 95.94\% $\pm$ 1.33\%\\
+XGBoost       & 98.88\% $\pm$ 0.65\% & 98.08\% $\pm$ 1.11\%\\
+LightGBM      & 98.62\% $\pm$ 0.32\% & 97.67\% $\pm$ 0.55\%\\
+CatBoost      & 98.79\% $\pm$ 0.42\% & 97.96\% $\pm$ 0.72\%\\
+MLP           & 96.47\% $\pm$ 0.74\% & 93.85\% $\pm$ 1.36\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All five models achieve $\geq$96.5\% accuracy and $\geq$93.9\% F1
+score within-design.
+XGBoost and CatBoost lead slightly (98.9\% and 98.8\% respectively),
+while MLP trails by $\approx$2\% --- consistent with the tabular data
+literature showing tree-based ensembles generally outperform MLPs on
+small structured datasets.
+The uniformly high performance is expected: OpenLane is deterministic,
+so identical configurations always produce identical outcomes.
+Any sufficiently expressive model solves this problem.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC1_clf_within_comparison.pdf}
+\caption{Within-design feasibility classifier accuracy and F1 score
+(5-fold CV) across all five models.
+All models achieve $\geq$96.5\% accuracy, confirming the
+within-design problem is deterministic and model-agnostic.}
+\label{fig:clf_within}
+\end{figure}
+
+\subsection{Cross-Design Performance}
+Table~\ref{tab:clf_xd} and Fig.~\ref{fig:clf_xd} show results when
+each model is trained on SPM (480 runs) and tested on PicoRV32
+(480 runs) without design identity features.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Feasibility Classifier --- Cross-Design (SPM $\to$ PicoRV32)}
+\label{tab:clf_xd}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{F1 Score}\\
+\midrule
+Random Forest & 51.67\% & 32.56\%\\
+XGBoost       & 51.67\% & 32.56\%\\
+LightGBM      & 51.67\% & 32.56\%\\
+CatBoost      & 51.67\% & 32.56\%\\
+MLP           & 50.42\% & 32.00\%\\
+\midrule
+Random baseline & 50.00\% & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All four tree-based models collapse to exactly 51.67\% accuracy ---
+indistinguishable from random guessing (50\% baseline).
+The MLP performs marginally worse at 50.42\%.
+This is the central finding of this paper: \textbf{cross-design
+failure is completely model-agnostic}.
+XGBoost and CatBoost, despite outperforming RF within-design,
+provide zero advantage in the cross-design setting.
+
+The cause is a fundamental mismatch in failure mechanisms.
+The SPM-trained classifier learns that low density (0.4) and high
+core utilization ($\geq$40\%) predict failure --- because SPM fails
+due to routing congestion under these conditions.
+Applied to PicoRV32, these rules are irrelevant: PicoRV32 fails
+due to timing closure when \texttt{clock\_period} $\leq$ 6\,ns,
+regardless of density.
+The classifier has no exposure to timing-dominated failure, so it
+cannot distinguish feasible from infeasible timing constraints.
+No model architecture can bridge this semantic gap using only
+flow-parameter features.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC3_clf_within_vs_xd.pdf}
+\caption{All five models: within-design (blue) vs.\ cross-design (red)
+accuracy. The uniform collapse to $\approx$51.7\% in the
+cross-design setting confirms model-agnostic failure driven by
+feature inadequacy, not model capacity.}
+\label{fig:clf_xd}
+\end{figure}
+
+\subsection{Feature Importance Analysis}
+Fig.~\ref{fig:feat_imp} shows Random Forest feature importances,
+representative of all tree-based models.
+Placement density (26.5\%) and core utilization (21.8\%) dominate,
+encoding SPM's routing-congestion failure mode.
+Design identity contributes 33.5\% total (SPM: 20.7\%, PicoRV32:
+9.5\%, ai\_accel: 4.3\%), confirming it acts as a proxy for failure
+regime.
+Clock period contributes only 6.7\% despite being the dominant
+feasibility driver for PicoRV32 --- because the model has learned
+this only through PicoRV32's design identity flag, not through
+generalizable timing analysis.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_feat_importance_clf.pdf}
+\caption{Random Forest feature importances for the feasibility
+classifier (trained on all designs).
+Density and core utilization dominate (routing-congestion regime);
+clock period is underweighted because timing-regime knowledge
+is encoded via design identity rather than the parameter itself.}
+\label{fig:feat_imp}
+\end{figure}
+
+\section{Stage 2: PPA Regression}
+\label{sec:stage2}
+
+\subsection{Within-Design Regression}
+The Stage 2 regressor is trained on PASS rows only
+(344 total: 288 SPM + 56 PicoRV32).
+WNS is excluded from regression: all PASS rows have WNS = 0 by
+definition (timing constraint met exactly), making it a constant
+target with no predictive structure.
+Table~\ref{tab:reg_within} reports 5-fold CV results for
+core area and cell count.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{PPA Regressor --- Within-Design R$^{2}$ (5-fold CV)}
+\label{tab:reg_within}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Core Area R$^{2}$} & \textbf{Cell Count R$^{2}$}\\
+\midrule
+Random Forest & 0.9991 $\pm$ 0.0013 & 1.0000 $\pm$ 0.0000\\
+XGBoost       & 0.9997 $\pm$ 0.0006 & 1.0000 $\pm$ 0.0000\\
+LightGBM      & 0.9988 $\pm$ 0.0015 & 0.9999 $\pm$ 0.0001\\
+CatBoost      & 0.9997 $\pm$ 0.0002 & 0.9992 $\pm$ 0.0011\\
+MLP           & $-$0.284 $\pm$ 0.036 & 0.9963 $\pm$ 0.0020\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All tree-based models achieve R$^{2} \geq 0.999$ on both targets.
+MLP achieves R$^{2} = -0.284$ for core area --- worse than predicting
+the mean --- despite achieving 0.996 for cell count.
+This is because core area varies continuously with placement parameters
+and requires interpolation, while cell count is determined entirely
+by synthesis strategy (a discrete variable) and is easier to map.
+The MLP's failure on core area reflects its sensitivity to feature
+scaling and the absence of sufficient data (344 rows) for stable
+training of a 3-layer network on a continuous regression task.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC4_reg_r2_comparison.pdf}
+\caption{Within-design PPA regression R$^{2}$ across all five models.
+Tree-based models achieve R$^{2} \geq 0.999$; MLP fails on
+core area ($-$0.284) due to insufficient data for network training
+but succeeds on cell count (0.996).}
+\label{fig:reg_r2}
+\end{figure}
+
+\subsection{Cross-Design Regression Failure}
+Table~\ref{tab:reg_xd} shows cross-design regression results
+(train on SPM PASS rows, test on PicoRV32 PASS rows).
+All five models catastrophically fail.
+
+\begin{table}[!t]
+\renewcommand{\arraystretch}{1.2}
+\caption{Cross-Design Regression --- All Models (SPM $\to$ PicoRV32)}
+\label{tab:reg_xd}
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model} & \textbf{Core Area R$^{2}$} & \textbf{Cell Count R$^{2}$}\\
+\midrule
+Random Forest & $-$65.28 & $-$116.48\\
+XGBoost       & $-$65.28 & $-$116.48\\
+LightGBM      & $-$65.28 & $-$116.48\\
+CatBoost      & $-$65.28 & $-$116.48\\
+MLP           & $-$65.29 & $-$116.48\\
+\midrule
+Predict mean  & 0.00 & 0.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Core area R$^{2}$ is $-65.28$ for all models (MAE $\approx$267{,}771
+\textmu m$^{2}$); cell count R$^{2}$ is $-116.48$ (MAE
+$\approx$10{,}832 cells).
+All models predict values near SPM's range
+(6{,}000--13{,}000\,\textmu m$^{2}$), catastrophically wrong for
+PicoRV32 (187{,}000--321{,}000\,\textmu m$^{2}$).
+Fig.~\ref{fig:dist} illustrates this 30$\times$ distributional
+mismatch; Fig.~\ref{fig:reg_scatter} shows predicted vs.\ actual
+scatter plots for RF, representative of all models.
+The near-identical R$^{2}$ values across all five models ($-65.28$
+to $-65.29$) confirm that model selection is irrelevant:
+every model makes the same category of error.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig8_distribution_mismatch.pdf}
+\caption{Core area and cell count distributions (PASS rows only).
+The 30$\times$ scale gap between SPM ($\approx$10{,}000\,\textmu m$^{2}$)
+and PicoRV32 ($\approx$250{,}000\,\textmu m$^{2}$) causes every
+SPM-trained model to produce systematically wrong predictions.}
+\label{fig:dist}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig6_regression_scatter.pdf}
+\caption{Predicted vs.\ actual core area: within-design RF
+(left, R$^{2} \approx 0.999$) vs.\ cross-design RF
+(right, R$^{2} = -65.28$). All five models produce the same
+right-hand scatter pattern, confirming the failure is
+feature-driven.}
+\label{fig:reg_scatter}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC5_reg_xd_r2_comparison.pdf}
+\caption{Cross-design regression R$^{2}$ for all five models.
+All achieve R$^{2} \approx -65$ for core area and
+$\approx -116$ for cell count, confirming model-agnostic failure.}
+\label{fig:reg_xd}
+\end{figure}
+
+\section{Model Comparison Summary}
+\label{sec:comparison}
+
+Fig.~\ref{fig:heatmap_summary} and Fig.~\ref{fig:radar} provide
+holistic views across all five models and all metrics.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC7_model_heatmap.pdf}
+\caption{Performance heatmap: green = high performance, red = failure.
+Within-design metrics (columns 1--2, 5--6) are uniformly green
+across all models; cross-design metrics (columns 3--4) are uniformly
+red --- independent of model family.
+MLP additionally fails on within-design core area regression.}
+\label{fig:heatmap_summary}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figC6_radar_comparison.pdf}
+\caption{Radar chart: all five models overlap closely on within-design
+metrics (outer ring) and uniformly collapse on cross-design metrics
+(inner ring), confirming that model selection cannot resolve the
+generalization failure.}
+\label{fig:radar}
+\end{figure}
+
+Three practical conclusions emerge from this comparison:
+(1) For within-design classification, XGBoost or CatBoost are
+preferred over RF (1--2\% accuracy gain at no additional complexity).
+(2) For within-design regression, any tree-based model suffices;
+MLP should be avoided for core area prediction at this dataset size.
+(3) For cross-design settings, no model family provides an advantage ---
+the correct investment is in better features, not better models.
+
+\section{DSE Speedup Analysis}
+\label{sec:speedup}
+
+Using the RF classifier trained on SPM to rank PicoRV32 configurations
+by predicted PASS probability, we evaluate the Pareto tradeoff
+between configurations evaluated and feasible configurations found.
+Fig.~\ref{fig:speedup} shows the resulting curve.
+
+Evaluating only the top 30\% of configurations recovers 48\% of all
+feasible configurations while saving 70\% of total runtime.
+Evaluating the top 50\% recovers 77\% of feasible configurations
+while saving 50\%.
+Even a classifier with only 51.7\% hard-prediction accuracy provides
+useful configuration \emph{ranking}: its probability calibration
+--- not just binary predictions --- is exploited to prioritize
+the evaluation order, consistently outperforming random selection
+at any evaluation budget.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fig7_dse_speedup.pdf}
+\caption{DSE speedup: fraction of feasible (PASS) configurations
+recovered vs.\ fraction of total configurations evaluated.
+The classifier (trained on SPM, tested on PicoRV32) provides
+useful ranking despite 51.7\% hard-prediction accuracy,
+achieving 70\% runtime reduction with 48\% PASS recall.}
+\label{fig:speedup}
+\end{figure}
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{The ai\_accel Diagnostic Value}
+The complete infeasibility of \texttt{ai\_accel} across 201
+configurations spanning 4--20\,ns is a concrete, quantified design
+diagnosis.
+The unregistered 4$\times$4 MAC array's multiply-accumulate critical
+path exceeds 20\,ns under SKY130A, precisely localizing the bottleneck:
+the design requires register pipelining between multiply and accumulate
+stages, migration to a faster PDK (e.g., ASAP7 7\,nm), or a target
+clock period exceeding 20\,ns.
+This demonstrates that automated parameter sweeps provide diagnostic
+value even when designs universally fail --- the pattern of failures
+localizes the design bottleneck without manual timing analysis.
+
+\subsection{Why Flow-Parameter Features Are Insufficient}
+The mapping from flow configuration parameters to physical outcomes
+is mediated by RTL structure.
+A 300-cell multiplier and a 10{,}000-cell RISC-V processor respond to
+the same clock constraint in fundamentally different ways.
+Flow parameters encode the \emph{intent} of implementation (how
+aggressively to optimize) but not the \emph{complexity} of the design
+(how difficult it is to implement).
+Both are required for cross-design generalization.
+
+\subsection{Recommended Path Forward: RTL-Level Features}
+Future ML-EDA models targeting cross-design generalization should
+incorporate RTL- or netlist-level structural features:
+\begin{itemize}
+  \item \textbf{Gate count and logic depth}: total standard cell
+        count and longest combinational path depth (extractable from
+        Yosys reports).
+  \item \textbf{Sequential element ratio}: fraction of flip-flops
+        vs.\ combinational gates (distinguishes pipelined from
+        non-pipelined designs).
+  \item \textbf{Average fanout}: high fanout indicates difficult
+        clock tree synthesis and routing.
+  \item \textbf{Register-to-register path count}: characterizes
+        timing pressure independent of clock period.
+  \item \textbf{Placement-derived wire length}: early post-placement
+        estimates of routing congestion.
+\end{itemize}
+These features are extractable from Yosys synthesis reports and
+OpenROAD placement snapshots without completing the full flow,
+making them practical for use in surrogate models.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+This paper presented the first systematic five-model ML comparison
+for PPA prediction in the open-source OpenLane/SKY130A flow,
+built on a 1{,}161-run parameter sweep dataset spanning three designs
+of contrasting complexity and failure behavior.
+Key findings are:
+(1) all five models achieve $\geq$96.5\% within-design classification
+accuracy and R$^{2} \geq 0.999$ within-design regression
+(tree-based models), confirming deterministic flow behavior is
+easily learned by any expressive model;
+(2) all five models collapse to $\approx$51.7\% accuracy and
+R$^{2} < -65$ in cross-design settings, proving the generalization
+failure is caused by feature representation, not model capacity;
+(3) MLP fails on within-design core area regression at this dataset
+size, recommending tree-based ensembles for small tabular EDA datasets;
+(4) the \texttt{ai\_accel} design's complete infeasibility across
+4--20\,ns clock periods precisely diagnoses its critical path as
+exceeding 20\,ns in SKY130A, demonstrating the diagnostic value of
+automated sweeps; and
+(5) classifier-guided DSE prioritization achieves 50--70\% runtime
+reduction even with miscalibrated cross-design classifiers.
+These results establish a reproducible open-source benchmark and a
+concrete research agenda: RTL-level structural features are the
+necessary next step for cross-design ML-EDA generalization.
+All data, scripts, and trained models are publicly available.
+
+\section*{Acknowledgment}
+The author thanks the OpenLane, OpenROAD, and SkyWater PDK communities
+for maintaining the open-source EDA infrastructure that made this
+study possible.
+
+\begin{thebibliography}{10}
+
+\bibitem{shalan2020openlane}
+M.~Shalan and T.~Edwards,
+``Building OpenLANE: A 130nm openroad-based tapeout-proven flow,''
+in \emph{Proc. ICCAD}, 2020.
+
+\bibitem{ajayi2019openroad}
+T.~Ajayi \emph{et al.},
+``OpenROAD: Toward a self-driving, open-source digital layout
+implementation tool chain,'' in \emph{Proc. GOMACTECH}, 2019.
+
+\bibitem{edwards2020sky130}
+T.~Edwards and M.~Shalan,
+``SkyWater SKY130 process design kit,''
+\emph{GitHub repository}, 2020.
+
+\bibitem{wolf2016yosys}
+C.~Wolf, ``Yosys open synthesis suite,''
+\emph{GitHub repository}, 2016.
+
+\bibitem{kahng2018}
+A.~B.~Kahng,
+``New directions for learning-based IC design tools and methodologies,''
+in \emph{Proc. ASP-DAC}, 2018, pp.~1--6.
+
+\bibitem{mirhoseini2021}
+A.~Mirhoseini \emph{et al.},
+``A graph placement methodology for fast chip design,''
+\emph{Nature}, vol.~594, pp.~207--212, 2021.
+
+\bibitem{cheng2022}
+H.~Cheng \emph{et al.},
+``Fast and accurate estimation of short-path timing violations in VLSI,''
+in \emph{Proc. DATE}, 2022.
+
+\bibitem{nardi2019}
+L.~Nardi \emph{et al.},
+``Practical design space exploration,''
+in \emph{Proc. MASCOTS}, 2019.
+
+\bibitem{lu2021}
+Y.~Lu \emph{et al.},
+``Rl-sizer: VLSI gate sizing with reinforcement learning,''
+in \emph{Proc. DAC}, 2021.
+
+\end{thebibliography}
+
+\end{document}
