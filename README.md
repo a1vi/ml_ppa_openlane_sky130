@@ -1,5 +1,7 @@
 # ML-Based PPA Prediction in Open-Source RTL-to-GDSII Flows
 
+> **Live Interactive Dashboard:** [https://a1vi.github.io/ml_ppa_openlane_sky130/](https://a1vi.github.io/ml_ppa_openlane_sky130/)
+> 
 > **Paper:** *Limitations and Opportunities of ML-Based PPA Prediction in Open-Source RTL-to-GDSII Flows: A 1,161-Run OpenLane Study on SKY130A*
 > 
 > **Author:** Md. Atair Rahman Alvi — BRAC University, Dhaka, Bangladesh
