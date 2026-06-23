@@ -1,27 +1,92 @@
 # ML-Based PPA Prediction in Open-Source RTL-to-GDSII Flows
 
-> **Live Interactive Dashboard:** [https://a1vi.github.io/ml_ppa_openlane_sky130/](https://a1vi.github.io/ml_ppa_openlane_sky130/)
-> 
-> **Paper:** *Limitations and Opportunities of ML-Based PPA Prediction in Open-Source RTL-to-GDSII Flows: A 1,161-Run OpenLane Study on SKY130A*
-> 
-> **Author:** Md. Atair Rahman Alvi — BRAC University, Dhaka, Bangladesh
+<p align="center">
+  <a href="https://a1vi.github.io/ml_ppa_openlane_sky130/">
+    <img src="https://img.shields.io/badge/Live%20Dashboard-Interactive%20Predictor%20%26%20Explorer-purple?style=for-the-badge&logo=react&logoColor=white&color=8b5cf6" alt="Live Dashboard" />
+  </a>
+  <img src="https://img.shields.io/badge/Paper-IEEE%20Access%20(Under%20Review)-blue?style=for-the-badge" alt="Paper Status" />
+  <img src="https://img.shields.io/badge/PDK-SkyWater%20SKY130A-cyan?style=for-the-badge" alt="PDK" />
+  <img src="https://img.shields.io/badge/License-MIT%20%2F%20CC%20BY%204.0-emerald?style=for-the-badge" alt="License" />
+</p>
 
 ---
 
-## Overview
+## 📖 Executive Summary & Abstract
 
-This repository contains all code, data, and figures for a systematic study of ML-based Power-Performance-Area (PPA) prediction within the open-source [OpenLane](https://github.com/The-OpenROAD-Project/OpenLane) RTL-to-GDSII flow targeting the SkyWater [SKY130A](https://github.com/google/skywater-pdk) 130nm PDK.
+This repository contains the dataset, analysis scripts, and paper source for a systematic study of Machine Learning (ML)-based Power-Performance-Area (PPA) prediction in open-source RTL-to-GDSII flows. 
 
-**Key findings:**
-- All 5 ML models (RF, XGBoost, LightGBM, CatBoost, MLP) achieve ≥96.5% within-design accuracy
-- All 5 models collapse to ~51.7% accuracy in cross-design settings — **model-agnostic failure**
-- Root cause: flow-parameter features cannot encode 30× physical scale differences between designs
-- The `ai_accel` MAC array fails timing closure across all 201 configs (4–20 ns) — critical path > 20 ns in SKY130A
-- 50–70% DSE runtime reduction via classifier-guided config prioritization
+> [!IMPORTANT]
+> **Core Discovery (The Cross-Design Transfer Collapse):**
+> While standard ML models (Random Forest, XGBoost, LightGBM, CatBoost, MLPs) achieve nearly perfect prediction scores (R² ≥ 0.99) when trained and tested within the same design, **all models fail catastrophically (R² drops to ~ -116.0)** when transferring predictions across designs. Flow-parameter features cannot encode physical scale differences between designs (which range up to 30×).
+
+We present a lightweight **binary feasibility classifier** that guides design space exploration (DSE) by filtering out infeasible configurations, saving **50% to 70% of synthesis runtime** while retaining optimal implementations.
 
 ---
 
-## Repository Structure
+## ⚡ Interactive Exploration Dashboard
+
+We have compiled and deployed our trained ML prediction models and sweep dataset directly to a client-side dashboard:
+
+👉 **[Launch Deployed App: https://a1vi.github.io/ml_ppa_openlane_sky130/](https://a1vi.github.io/ml_ppa_openlane_sky130/)**
+
+### Dashboard Features:
+1. **Real-time PPA Emulator:** Input arbitrary clock periods, utilization rates, and target densities to predict design feasibility and PPA metrics instantly in your browser (no server delays).
+2. **Sweep Database Explorer:** Sort, paginate, and search the complete 981 run configurations study.
+3. **Interactive Charts:** Toggle plots for pass rates, speedup recall tradeoffs, and core area distribution gaps.
+4. **Structured LaTeX Paper Reader:** Read the full research paper text in a clean web layout.
+
+---
+
+## 📊 Benchmarking & Results
+
+### 1. Benchmark Designs
+Our study sweeps a wide spectrum of physical scales:
+* **SPM (Symmetric Multiprocessor):** Small design, 480 runs, 60.0% PASS rate.
+* **PicoRV32 RISC-V CPU:** Medium design, 480 runs, 11.7% PASS rate.
+* **ai_accel (CNN MAC Array):** Large design, 201 runs, 0.0% PASS rate (timing collapse).
+
+### 2. ML Feasibility Classifier Performance (Stage 1)
+
+| Model | Within-Design Accuracy | Within-Design F1 | Cross-Design Accuracy | Cross-Design F1 |
+| :--- | :---: | :---: | :---: | :---: |
+| **Random Forest** | 97.67% ± 0.75% | 95.94% | 51.67% | 32.56% |
+| **XGBoost** | 98.88% ± 0.65% | 98.08% | 51.67% | 32.56% |
+| **LightGBM** | 98.62% ± 0.32% | 97.67% | 51.67% | 32.56% |
+| **CatBoost** | 98.79% ± 0.42% | 97.96% | 51.67% | 32.56% |
+| **MLP** | 96.47% ± 0.74% | 93.85% | 50.42% | 32.00% |
+
+### 3. PPA Regressor Within-Design R² (Stage 2)
+
+| Model | Core Area R² | Cell Count R² |
+| :--- | :---: | :---: |
+| **Random Forest** | 0.9991 | 1.0000 |
+| **XGBoost** | 0.9997 | 1.0000 |
+| **LightGBM** | 0.9988 | 0.9999 |
+| **CatBoost** | 0.9997 | 0.9992 |
+| **MLP** | -0.2840 ❌ | 0.9963 |
+
+---
+
+## 🎨 Figure Gallery
+
+### Pass Rate Heatmap (Constraint vs Pass Rate)
+![Pass Rate Heatmap](figures/fig1_passrate_heatmap.png)
+
+### Distribution Mismatch (The Root Cause of Cross-Design Failure)
+![Distribution Mismatch](figures/fig8_distribution_mismatch.png)
+
+### Classifier-Guided DSE Runtime Savings
+![DSE Speedup](figures/fig7_dse_speedup.png)
+
+### Within-Design vs Cross-Design Model Accuracies
+![Classifier Comparison](figures/figC3_clf_within_vs_xd.png)
+
+---
+
+## 🛠️ Replication & Implementation Details
+
+<details>
+<summary>📂 Click to expand repository directory structure</summary>
 
 ```
 ├── README.md
@@ -33,156 +98,59 @@ This repository contains all code, data, and figures for a systematic study of M
 │   ├── sweep.py                   # Original OpenLane parameter sweep
 │   ├── ml_ppa_predictor.py        # Single-model (RF) baseline
 │   ├── ml_model_comparison.py     # 5-model comparison (main)
-│   └── generate_figures.py        # All paper figures
+│   ├── generate_figures.py        # All paper figures
+│   └── export_models_json.py      # Serializes trained models to JSON
 ├── figures/
-│   ├── fig1_passrate_heatmap.pdf
-│   ├── fig2_feat_importance_clf.pdf
-│   ├── fig3_classifier_performance.pdf
-│   ├── fig4_confusion_matrices.pdf
-│   ├── fig5_regression_r2.pdf
-│   ├── fig6_regression_scatter.pdf
-│   ├── fig7_dse_speedup.pdf
-│   ├── fig8_distribution_mismatch.pdf
-│   ├── figC1_clf_within_comparison.pdf
-│   ├── figC2_clf_xd_comparison.pdf
-│   ├── figC3_clf_within_vs_xd.pdf
-│   ├── figC4_reg_r2_comparison.pdf
-│   ├── figC5_reg_xd_r2_comparison.pdf
-│   ├── figC6_radar_comparison.pdf
-│   └── figC7_model_heatmap.pdf
-└── paper/
-    └── paper.tex                  # Full IEEE-format LaTeX paper
+│   └── [All PDF and PNG research figures]
+├── paper/
+│   └── paper.tex                  # IEEE LaTeX paper source
+└── dashboard/
+    └── [React + Vite dashboard application code]
 ```
+</details>
 
----
-
-## Dataset
-
-| Design | Runs | PASS | FAIL | Pass Rate |
-|--------|------|------|------|-----------|
-| SPM | 480 | 288 | 192 | 60.0% |
-| PicoRV32 | 480 | 56 | 424 | 11.7% |
-| ai_accel | 201 | 0 | 201 | 0.0% |
-| **Total** | **1161** | **344** | **817** | **29.6%** |
-
-**Swept parameters:**
-- `CLOCK_PERIOD`: {4.0, 4.5, 5.0, 5.5, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0, 20.0} ns
-- `FP_CORE_UTIL`: {35, 40, 45, 50, 55} %
-- `PL_TARGET_DENSITY`: {0.4, 0.5, 0.6}
-- `SYNTH_STRATEGY`: {0, 1, 2, 3}
-
----
-
-## Results Summary
-
-### Stage 1: Feasibility Classifier
-
-| Model | Within-Design Acc | Within-Design F1 | Cross-Design Acc | Cross-Design F1 |
-|-------|:-----------------:|:----------------:|:----------------:|:---------------:|
-| Random Forest | 97.67% ± 0.75% | 95.94% ± 1.33% | 51.67% | 32.56% |
-| XGBoost | 98.88% ± 0.65% | 98.08% ± 1.11% | 51.67% | 32.56% |
-| LightGBM | 98.62% ± 0.32% | 97.67% ± 0.55% | 51.67% | 32.56% |
-| CatBoost | 98.79% ± 0.42% | 97.96% ± 0.72% | 51.67% | 32.56% |
-| MLP | 96.47% ± 0.74% | 93.85% ± 1.36% | 50.42% | 32.00% |
-| Random baseline | — | — | 50.00% | — |
-
-### Stage 2: PPA Regressor (Within-Design R²)
-
-| Model | Core Area R² | Cell Count R² |
-|-------|:------------:|:-------------:|
-| Random Forest | 0.9991 | 1.0000 |
-| XGBoost | 0.9997 | 1.0000 |
-| LightGBM | 0.9988 | 0.9999 |
-| CatBoost | 0.9997 | 0.9992 |
-| MLP | −0.284 ❌ | 0.9963 |
-
-### Stage 2: Cross-Design Regression (SPM → PicoRV32)
-
-| Model | Core Area R² | Cell Count R² |
-|-------|:------------:|:-------------:|
-| All 5 models | ≈ −65.28 ❌ | ≈ −116.48 ❌ |
-| Baseline (predict mean) | 0.00 | 0.00 |
-
-### DSE Speedup
-
-| Configs Evaluated | PASS Found | Runtime Saved |
-|:-----------------:|:----------:|:-------------:|
-| Top 10% (48) | 23% recall | 90% |
-| Top 30% (144) | 48% recall | 70% |
-| Top 50% (240) | 77% recall | 50% |
-
----
-
-## Figures
-
-### Pass Rate Heatmap
-![Pass Rate Heatmap](figures/fig1_passrate_heatmap.png)
-
-### Within vs Cross-Design Classifier Accuracy
-![Classifier Comparison](figures/figC3_clf_within_vs_xd.png)
-
-### Model Performance Heatmap
-![Model Heatmap](figures/figC7_model_heatmap.png)
-
-### Radar Chart
-![Radar Chart](figures/figC6_radar_comparison.png)
-
-### DSE Speedup Curve
-![DSE Speedup](figures/fig7_dse_speedup.png)
-
-### Distribution Mismatch (Root Cause)
-![Distribution Mismatch](figures/fig8_distribution_mismatch.png)
-
----
-
-## Reproducing Results
+<details>
+<summary>💻 Click to expand environment requirements & command execution steps</summary>
 
 ### Requirements
-
 ```bash
-pip install pandas numpy scikit-learn matplotlib seaborn \
-            xgboost lightgbm catboost
+pip install pandas numpy scikit-learn matplotlib seaborn xgboost lightgbm catboost pymupdf
 ```
 
-### Step 1 — Clean Data
-
+### Step 1 — Clean Sweep Dataset
 ```bash
-python3 scripts/clean_sweep_data.py data/sweep_results.csv data/sweep_clean.csv
+python scripts/clean_sweep_data.py data/sweep_results.csv data/sweep_clean.csv
 ```
 
-### Step 2 — Run ML Comparison
-
+### Step 2 — Run Models Evaluation
 ```bash
-python3 scripts/ml_model_comparison.py data/sweep_clean.csv
+python scripts/ml_model_comparison.py data/sweep_clean.csv
 ```
 
-### Step 3 — Generate Figures
-
+### Step 3 — Export Models to JSON Dashboard
 ```bash
-python3 scripts/generate_figures.py data/sweep_clean.csv
+python scripts/export_models_json.py
 ```
 
-### Step 4 — Compile Paper
+### Step 4 — Run Local Dashboard Server
+```bash
+cd dashboard
+npm install
+npm run dev
+```
 
+### Step 5 — Compile LaTeX Paper
 ```bash
 cd paper
 pdflatex paper.tex && pdflatex paper.tex
 ```
+</details>
 
 ---
 
-## OpenLane Sweep Setup
+## 📝 Citation
 
-Designs used:
-- **SPM**: included in OpenLane default designs
-- **PicoRV32**: included in OpenLane default designs  
-- **ai_accel**: custom 4×4 CNN MAC array accelerator (RTL in `designs/ai_accel/`)
-
-Flow: OpenLane v1.0.2 (`ff5509f`) · PDK: SkyWater SKY130A · Docker-based execution
-
----
-
-## Citation
+If you use this dataset or findings in your work, please cite:
 
 ```bibtex
 @article{alvi2025ppa,
@@ -198,8 +166,7 @@ Flow: OpenLane v1.0.2 (`ff5509f`) · PDK: SkyWater SKY130A · Docker-based execu
 
 ---
 
-## License
-
-Code: MIT License  
-Dataset: CC BY 4.0  
-Paper: © Author, submitted for IEEE publication
+## 📄 License
+* Code: **MIT License**
+* Dataset: **CC BY 4.0**
+* Paper: **© Author (Md. Atair Rahman Alvi)**, submitted for IEEE publication.
